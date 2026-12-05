@@ -36,6 +36,14 @@ on:
       enable_mesa:
         required: true
         type: boolean
+      enable_panvk_kbase:
+        required: false
+        type: boolean
+        default: false
+      panvk_mesa_ref:
+        required: false
+        type: string
+        default: 45db4806513d64e7f682448845e3c024efb06e58
       nosnap:
         required: true
         type: boolean
@@ -111,6 +119,8 @@ jobs:
           DESKTOP_INPUT: ${{ inputs.desktop }}
           EXTRA_DESKTOPS_INPUT: ${{ inputs.extra_desktops }}
           DISPLAY_BACKEND_INPUT: ${{ inputs.display_backend }}
+          ENABLE_MESA_INPUT: ${{ inputs.enable_mesa }}
+          ENABLE_PANVK_INPUT: ${{ inputs.enable_panvk_kbase }}
           ENABLE_SYSTEMD257_INPUT: ${{ inputs.enable_systemd257 }}
           PULSEAUDIO_INPUT: ${{ inputs.PulseAudio }}
           UI_LANGUAGE: ${{ inputs.ui_language }}
@@ -144,6 +154,14 @@ jobs:
           TARGET="$BUILD_TARGET_INPUT"
 
           # ---------- validations that don't depend on the desktop ----------
+          if [ "$ENABLE_PANVK_INPUT" = "true" ]; then
+            [ "$TARGET" = "Debian-13" ] || fail \
+              "PanVK kbase 当前只支持 Debian-13 ARM64 RootFS。" \
+              "PanVK kbase currently supports Debian-13 ARM64 RootFS only."
+            [ "$ENABLE_MESA_INPUT" != "true" ] || fail \
+              "Mali PanVK 与 Snapdragon KGSL Mesa 不能同时启用；请关闭 enable_mesa。" \
+              "Mali PanVK and Snapdragon KGSL Mesa cannot be enabled together; disable enable_mesa."
+          fi
           if [ "$ENABLE_SYSTEMD257_INPUT" = "true" ] && [ "$TARGET" = "all-wayland" ]; then
             fail "all-wayland 构建不支持 systemd 257 兼容选项。" \
               "all-wayland builds do not support the systemd 257 compatibility option."
@@ -377,12 +395,92 @@ jobs:
           fi
 
   # --------------------------------------------------------
-  # Phase 2: build (Build of regular Linux distribution RootFS)
+  # Phase 2: build the optional Mali PanVK + Zink runtime
+  # --------------------------------------------------------
+  build-panvk-kbase:
+    name: Build Mali PanVK + Zink runtime (Debian 13 arm64)
+    if: ${{ inputs.enable_panvk_kbase }}
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: debian:trixie
+    steps:
+      - name: Checkout PanVK Mesa source
+        uses: actions/checkout@v5
+        with:
+          repository: lifengqaq/mesa
+          ref: ${{ inputs.panvk_mesa_ref }}
+          path: mesa
+
+      - name: Install Mesa build dependencies
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git pkg-config build-essential ninja-build meson \
+            bison flex cmake python3 python3-mako python3-yaml python3-ply \
+            glslang-tools spirv-tools \
+            llvm-19-dev libclang-19-dev libclang-cpp19-dev libclc-19-dev \
+            libllvmspirvlib-19-dev clang-19 rustc cargo bindgen \
+            libdrm-dev libelf-dev libexpat1-dev zlib1g-dev libzstd-dev \
+            libudev-dev libvulkan-dev libglvnd-dev \
+            libwayland-dev wayland-protocols libwayland-egl-backend-dev \
+            libx11-dev libx11-xcb-dev libxrandr-dev libxxf86vm-dev \
+            libxshmfence-dev libxcb1-dev libxcb-dri2-0-dev libxcb-dri3-dev \
+            libxcb-glx0-dev libxcb-present-dev libxcb-randr0-dev \
+            libxcb-shm0-dev libxcb-sync-dev libxcb-xfixes0-dev \
+            libxcb-keysyms1-dev x11proto-dev
+
+      - name: Configure PanVK + Zink O3
+        working-directory: mesa
+        run: |
+          meson setup build-panvk \
+            -Dbuildtype=release -Doptimization=3 -Ddebug=false -Db_ndebug=true \
+            -Dprefix=/usr -Dlibdir=lib/aarch64-linux-gnu \
+            -Dplatforms=x11,wayland \
+            -Dvulkan-drivers=panfrost -Dpanfrost-kmds=kbase \
+            -Dgallium-drivers=zink -Dpanfrost-rust=true \
+            -Dpanfrost-disassemble=true \
+            -Dopengl=true -Dgles1=disabled -Dgles2=enabled \
+            -Degl=enabled -Dglx=dri -Dglvnd=enabled \
+            -Dllvm=enabled -Dbuild-tests=true -Dvalgrind=disabled
+
+      - name: Build, test and stage PanVK + Zink
+        working-directory: mesa
+        run: |
+          set -euo pipefail
+          ninja -C build-panvk -j"$(nproc)"
+          meson test -C build-panvk --print-errorlogs --suite pan-kmod-host
+          meson test -C build-panvk --print-errorlogs bifrost_tests valhall_tests kraid_test
+          meson install -C build-panvk --tags runtime --destdir "$RUNNER_TEMP/panvk-rootfs"
+          test -f "$RUNNER_TEMP/panvk-rootfs/usr/lib/aarch64-linux-gnu/libvulkan_panfrost.so"
+          test -f "$RUNNER_TEMP/panvk-rootfs/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json"
+          test -e "$RUNNER_TEMP/panvk-rootfs/usr/lib/aarch64-linux-gnu/dri/zink_dri.so"
+          test -n "$(find "$RUNNER_TEMP/panvk-rootfs/usr/lib/aarch64-linux-gnu" -maxdepth 1 -name 'libgallium*.so' -print -quit)"
+          test -n "$(find "$RUNNER_TEMP/panvk-rootfs/usr/lib/aarch64-linux-gnu" -maxdepth 1 -name 'libEGL_mesa.so*' -print -quit)"
+          test -n "$(find "$RUNNER_TEMP/panvk-rootfs/usr/lib/aarch64-linux-gnu" -maxdepth 1 -name 'libGLX_mesa.so*' -print -quit)"
+          test -n "$(find "$RUNNER_TEMP/panvk-rootfs/usr/share/glvnd/egl_vendor.d" -maxdepth 1 -name '*mesa*.json' -print -quit)"
+          mkdir -p "$GITHUB_WORKSPACE/panvk-runtime"
+          tar -C "$RUNNER_TEMP/panvk-rootfs" -cJf \
+            "$GITHUB_WORKSPACE/panvk-runtime/mesa-panvk-zink-runtime.tar.xz" .
+          (
+            cd "$GITHUB_WORKSPACE/panvk-runtime"
+            sha256sum mesa-panvk-zink-runtime.tar.xz > SHA256SUMS
+          )
+
+      - name: Upload PanVK + Zink runtime
+        uses: actions/upload-artifact@v6
+        with:
+          name: mesa-panvk-zink-runtime
+          path: panvk-runtime/
+          retention-days: 1
+
+  # --------------------------------------------------------
+  # Phase 3: build (Build of regular Linux distribution RootFS)
   # --------------------------------------------------------
   build:
     name: ${{ inputs.ui_language == 'zh' && format('构建 {0}/{1}', matrix.template, matrix.desktop) || format('Build {0}/{1}', matrix.template, matrix.desktop) }}
-    needs: setup
-    if: ${{ needs.setup.outputs.matrix != '[]' }}
+    needs: [setup, build-panvk-kbase]
+    if: ${{ always() && needs.setup.result == 'success' && needs.setup.outputs.matrix != '[]' && (needs.build-panvk-kbase.result == 'success' || needs.build-panvk-kbase.result == 'skipped') }}
     runs-on: ubuntu-24.04-arm
     strategy:
       fail-fast: false
@@ -394,10 +492,27 @@ jobs:
         with:
           ref: ${{ github.sha }}
 
+      - name: 下载并解包 Mali PanVK + Zink runtime
+        if: ${{ inputs.enable_panvk_kbase }}
+        uses: actions/download-artifact@v6
+        with:
+          name: mesa-panvk-zink-runtime
+          path: .build/panvk-artifact
+
+      - name: 解包 Mali PanVK + Zink runtime
+        if: ${{ inputs.enable_panvk_kbase }}
+        run: |
+          set -euo pipefail
+          cd .build/panvk-artifact
+          sha256sum -c SHA256SUMS
+          mkdir -p ../panvk-runtime
+          tar -xJf mesa-panvk-zink-runtime.tar.xz -C ../panvk-runtime
+
       - name: ${{ inputs.ui_language == 'zh' && format('构建根文件系统（{0}/{1}）', matrix.template, matrix.desktop) || format('Build RootFS ({0}/{1})', matrix.template, matrix.desktop) }}
         env:
           ANLAND_RELEASE_REPOSITORY: ${{ inputs.wayland_package_repository }}
           CUSTOM_USERNAME: ${{ inputs.custom_username }}
+          PANVK_RUNTIME_CONTEXT: ${{ inputs.enable_panvk_kbase && format('{0}/.build/panvk-runtime', github.workspace) || '' }}
         run: |
           chmod +x build_rootfs-native.sh
           ./build_rootfs-native.sh \
@@ -411,6 +526,7 @@ jobs:
             -a "${{ inputs.enable_binfmt }}" \
             -b "${{ inputs.enable_yj }}" \
             -c "${{ inputs.enable_mesa }}" \
+            -p "$PANVK_RUNTIME_CONTEXT" \
             -d "${{ inputs.enable_kfgj }}" \
             -e "${{ inputs.enable_zip }}" \
             -f "${{ inputs.enable_docker }}" \
@@ -427,7 +543,7 @@ jobs:
           retention-days: 1
 
   # --------------------------------------------------------
-  # Phase 3: release (Summary and release)
+  # Phase 4: release (Summary and release)
   # --------------------------------------------------------
   release:
     name: ${{ inputs.ui_language == 'zh' && '发布构建结果' || 'Publish build results' }}
@@ -469,6 +585,7 @@ jobs:
           ENABLE_SYSTEMD257: ${{ inputs.enable_systemd257 }}
           ENABLE_ZH_TZ: ${{ inputs.enable_zh_tz }}
           ENABLE_MESA: ${{ inputs.enable_mesa }}
+          ENABLE_PANVK_KBASE: ${{ inputs.enable_panvk_kbase }}
           ENABLE_FCITX5: ${{ inputs.enable_srf }}
           ENABLE_BINFMT: ${{ inputs.enable_binfmt }}
           ENABLE_HARDWARE: ${{ inputs.enable_yj }}
@@ -496,6 +613,7 @@ jobs:
           - systemd 257 旧内核兼容：$ENABLE_SYSTEMD257
           - 使用中文并设置上海时区：$ENABLE_ZH_TZ
           - 高通骁龙 GPU 支持：$ENABLE_MESA
+          - Mali PanVK kbase + Zink：$ENABLE_PANVK_KBASE
           - Fcitx 5 输入法支持：$ENABLE_FCITX5
           - 跨架构支持：$ENABLE_BINFMT
           - 容器硬件和网络识别：$ENABLE_HARDWARE
@@ -522,6 +640,7 @@ jobs:
           - systemd 257 old-kernel compatibility: $ENABLE_SYSTEMD257
           - Use Chinese as Primary Language: $ENABLE_ZH_TZ
           - Qualcomm Snapdragon GPU Support: $ENABLE_MESA
+          - Mali PanVK kbase + Zink: $ENABLE_PANVK_KBASE
           - Input Method Fcitx 5 Support: $ENABLE_FCITX5
           - Cross-architecture Support: $ENABLE_BINFMT
           - Container Hardware and Network Recognition Support: $ENABLE_HARDWARE

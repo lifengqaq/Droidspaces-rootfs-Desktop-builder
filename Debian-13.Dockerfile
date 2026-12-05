@@ -8,6 +8,7 @@ ARG ENABLE_zh_tz_ARG
 ARG ENABLE_binfmt_ARG
 ARG ENABLE_yj_ARG
 ARG ENABLE_mesa_ARG
+ARG ENABLE_panvk_ARG=false
 ARG ENABLE_kfgj_ARG
 ARG ENABLE_zip_ARG
 ARG ENABLE_docker_ARG
@@ -160,6 +161,26 @@ RUN if [ "$ENABLE_mesa_ARG" = "true" ]; then \
         /usr/local/sbin/install-mesa --1; \
     else \
         echo "--> [跳过] 未开启 Mesa 驱动安装"; \
+    fi
+
+# Mali G720/G925 RootFS: overlay the matching PanVK + Zink build as one stack.
+RUN if [ "$ENABLE_panvk_ARG" = "true" ]; then \
+        apt-get update && \
+        apt-get install -y --no-install-recommends \
+            libvulkan1 libglvnd0 libegl1 libglx0 libgl1 libllvm19 \
+            libdrm2 libelf1 libudev1 libexpat1 zlib1g libzstd1 \
+            libwayland-client0 libwayland-egl1 \
+            libx11-6 libx11-xcb1 libxrandr2 libxxf86vm1 libxshmfence1 \
+            libxcb1 libxcb-dri2-0 libxcb-dri3-0 libxcb-glx0 \
+            libxcb-present0 libxcb-randr0 libxcb-shm0 libxcb-sync1 \
+            libxcb-xfixes0 libxcb-keysyms1 && \
+        apt-get clean && rm -rf /var/lib/apt/lists/*; \
+    fi
+RUN --mount=type=bind,from=panvk-runtime,target=/run/panvk-runtime,ro \
+    if [ "$ENABLE_panvk_ARG" = "true" ]; then \
+        /usr/local/sbin/install-panvk-kbase --source /run/panvk-runtime; \
+    else \
+        echo "--> [跳过] 未开启 Mali PanVK kbase runtime"; \
     fi
 
 # 安装并配置原生 ARM64 Google Chrome。

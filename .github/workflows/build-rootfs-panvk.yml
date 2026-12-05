@@ -1,0 +1,65 @@
+name: 构建 Mali PanVK + Zink RootFS
+
+on:
+  workflow_dispatch:
+    inputs:
+      desktop:
+        description: Debian 13 Wayland desktop
+        required: true
+        type: choice
+        default: Anland Next
+        options:
+          - Anland Next
+          - KDE
+          - KDE mobile
+          - GNOME
+          - Niri
+          - Hyprland
+          - Mango
+          - Denial
+      desktop_autostart:
+        description: Start the selected desktop automatically
+        required: true
+        type: boolean
+        default: true
+      custom_username:
+        description: RootFS login user
+        required: true
+        type: string
+        default: Gold
+      panvk_mesa_ref:
+        description: lifengqaq/mesa commit to build
+        required: true
+        type: string
+        default: 45db4806513d64e7f682448845e3c024efb06e58
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Mali PanVK RootFS
+    uses: ./.github/workflows/build-rootfs-core.yml
+    with:
+      ui_language: zh
+      build_target: Debian-13
+      custom_username: ${{ inputs.custom_username }}
+      desktop: ${{ inputs.desktop }}
+      desktop_autostart: ${{ inputs.desktop_autostart }}
+      display_backend: anland-wayland
+      PulseAudio: none
+      enable_zh_tz: true
+      enable_mesa: false
+      enable_panvk_kbase: true
+      panvk_mesa_ref: ${{ inputs.panvk_mesa_ref }}
+      nosnap: true
+      enable_systemd257: false
+      enable_srf: true
+      enable_binfmt: false
+      enable_yj: true
+      enable_kfgj: false
+      enable_zip: true
+      enable_docker: false
+      wayland_package_repository: Goldzxcbug/droidspaces-package
+      asset_variant: mali-panvk
+      publish_release: false
