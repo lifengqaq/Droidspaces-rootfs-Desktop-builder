@@ -140,6 +140,12 @@ sudo install-mesa --3  # CNB
 
 锁定范围仅根据归档中实际安装的 Mesa 包生成。KWin/Xwayland 与 Mutter/Xwayland 分别由 `install-anland-kde.sh` 和 `install-anland-gnome.sh` 锁定。托管配置可重复运行，不会不断追加相同块；已有的非托管配置会保留。
 
+## Mali PanVK kbase RootFS
+
+`构建 Mali PanVK + Zink RootFS` 工作流会从固定的 `lifengqaq/mesa` 提交，在 ARM64 Debian 13 runner 上以 `-O3` 构建 PanVK kbase 和 Zink，并把完整 Mesa runtime 作为只读 BuildKit context 安装到新 RootFS。该选项目前限定在 Debian 13 ARM64，且与 `enable_mesa`（Snapdragon KGSL）互斥。
+
+`install-panvk-kbase.sh` 会先验证 Vulkan ICD、Zink DRI 入口和 Gallium runtime，再把同一次 Mesa 安装产生的文件覆盖到 RootFS 的系统路径，并配置 `/dev/mali0`、kbase 后端、Wayland WSI 与 Zink 环境变量。需要修改源版本时，在工作流中更新 `panvk_mesa_ref`。默认关闭 KRAID shader compiler，运行时可再用 `PAN_USE_KRAID` 做单独性能对照。
+
 ## 新增桌面 profile
 
 桌面名称、发行版能力和显示后端矩阵集中在 `lib/desktop-config.sh`。新增桌面时：

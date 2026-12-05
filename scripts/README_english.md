@@ -140,6 +140,12 @@ After installation, persistent package locks are written for each distribution:
 
 The lock list is generated only from Mesa packages present in the archive. KWin/Xwayland and Mutter/Xwayland are held separately by `install-anland-kde.sh` and `install-anland-gnome.sh`. Managed configuration is idempotent, and unrelated existing configuration is preserved.
 
+## Mali PanVK kbase RootFS
+
+The `Build Mali PanVK + Zink RootFS` workflow builds PanVK kbase and Zink with `-O3` on an ARM64 Debian 13 runner from a pinned `lifengqaq/mesa` commit. It installs the complete Mesa runtime from that single build through a read-only BuildKit context. This option currently targets Debian 13 ARM64 and is mutually exclusive with `enable_mesa` (Snapdragon KGSL support).
+
+`install-panvk-kbase.sh` validates the Vulkan ICD, Zink DRI entry point, and Gallium runtime before overlaying the matching files into the RootFS system paths. It then configures `/dev/mali0`, the kbase backend, Wayland WSI, and Zink. Update `panvk_mesa_ref` to select another source commit. KRAID shader compilation remains disabled by default and can be A/B tested at runtime with `PAN_USE_KRAID`.
+
 ## Adding a Desktop Profile
 
 Desktop names, target capabilities, and backend compatibility live in `lib/desktop-config.sh`. To add a desktop:

@@ -10,9 +10,10 @@ ENABLE_binfmt="false"
 DESKTOP_AUTOSTART="false"
 ENABLE_nosnap="false"
 ENABLE_systemd257="false"
+PANVK_RUNTIME_DIR=""
 DISPLAY_BACKEND_INPUT="X11"
 # 解析输入参数 (-i 指定 Dockerfile，-v 指定版本号)
-while getopts "i:v:K:L:B:P:a:b:c:d:e:f:g:h:n:S:u:A:" opt; do
+while getopts "i:v:K:L:B:P:a:b:c:d:e:f:g:h:n:S:u:A:p:" opt; do
   case $opt in
     i) DOCKERFILE="$OPTARG" ;; # -i 参数赋值给 DOCKERFILE 变量
     v) VERSION="$OPTARG" ;;    # -v 参数赋值给 VERSION 变量
@@ -32,13 +33,20 @@ while getopts "i:v:K:L:B:P:a:b:c:d:e:f:g:h:n:S:u:A:" opt; do
     S) ENABLE_systemd257="$OPTARG" ;; # systemd 257 旧内核兼容
     u) USERNAME="$OPTARG" ;; # 自定义用户名
     A) LEGACY_ANLAND_INPUT="$OPTARG" ;; # 兼容旧参数
-    *) echo "用法: $0 -i <target|template.Dockerfile> -K <none|KDE|'KDE mobile'|GNOME> [-B <x11|anland-wayland>]" ; exit 1 ;;
+    p) PANVK_RUNTIME_DIR="$OPTARG" ;;
+    *) echo "用法: $0 -i <target|template.Dockerfile> -K <desktop> [-B <x11|anland-wayland>] [-p <panvk-runtime-dir>]" ; exit 1 ;;
   esac
 done
 
 : "${USERNAME:=Gold}"
 : "${ANLAND_RELEASE_REPOSITORY:=Goldzxcbug/droidspaces-package}"
 : "${ANLAND_PACKAGE_REVISION:=}"
+ENABLE_panvk_kbase="false"
+if [[ -n "$PANVK_RUNTIME_DIR" ]]; then
+  [[ -d "$PANVK_RUNTIME_DIR" ]] || { echo "错误：PanVK runtime 目录不存在。" >&2; exit 1; }
+  [[ "${ENABLE_mesa:-false}" != true ]] || { echo "错误：PanVK kbase 和 KGSL Mesa 不能同时启用。" >&2; exit 1; }
+  ENABLE_panvk_kbase="true"
+fi
 
 if ! DESKTOP="$(desktop_normalize "${DESKTOP_INPUT:-}")"; then
   echo "错误：-K 桌面名称无效。" >&2
@@ -93,6 +101,11 @@ PREFIX="$RESOLVED_TARGET"
 DOCKERFILE="$RESOLVED_DOCKERFILE"
 FEDORA_VERSION="$RESOLVED_FEDORA_VERSION"
 
+if [[ "$ENABLE_panvk_kbase" == true ]]; then
+  [[ "$PREFIX" == Debian-13 ]] || { echo "错误：Mali PanVK kbase RootFS 目前只支持 Debian-13。" >&2; exit 1; }
+  [[ -f "$PANVK_RUNTIME_DIR/usr/share/vulkan/icd.d/panfrost_icd.aarch64.json" ]] || { echo "错误：PanVK runtime 缺少 ICD manifest。" >&2; exit 1; }
+fi
+
 # 校验：检查解析后的 Dockerfile 文件在本地是否存在
 if [ ! -f "$DOCKERFILE" ]; then
     echo "错误：找不到模板文件 '$DOCKERFILE'。"
@@ -126,6 +139,7 @@ echo " 使用模板文件 : $DOCKERFILE"
 echo " 当前构建版本 : $VERSION"
 echo " 跨架构 : $ENABLE_binfmt"
 echo " 容器识别部分硬件和网络：$ENABLE_yj"
+echo " Mali PanVK kbase：$ENABLE_panvk_kbase"
 echo " Ubuntu nosnap：$ENABLE_nosnap"
 echo " systemd 257 旧内核兼容：$ENABLE_systemd257"
 echo " 桌面：$DESKTOP"
@@ -194,6 +208,7 @@ fi
 
 docker buildx build \
   --build-context "droidspaces-tui=$TUI_DIR" \
+  --build-context "panvk-runtime=${PANVK_RUNTIME_DIR:-$TUI_DIR}" \
   --target export \
   --output type=tar,dest="$TEMP_TAR" \
   "${EXTRA_BUILD_ARGS[@]}" \
@@ -205,6 +220,7 @@ docker buildx build \
   --build-arg ENABLE_binfmt_ARG="$ENABLE_binfmt" \
   --build-arg ENABLE_yj_ARG="$ENABLE_yj" \
   --build-arg ENABLE_mesa_ARG="$ENABLE_mesa" \
+  --build-arg ENABLE_panvk_ARG="$ENABLE_panvk_kbase" \
   --build-arg ENABLE_kfgj_ARG="$ENABLE_kfgj" \
   --build-arg ENABLE_zip_ARG="$ENABLE_zip" \
   --build-arg ENABLE_docker_ARG="$ENABLE_docker" \

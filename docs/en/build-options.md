@@ -41,6 +41,8 @@ Choose the target, desktop, display backend, and optional features on the GitHub
 | `PulseAudio` | `socket` / `tcp` / `none`; default `socket` | X11 audio forwarding; Anland sets this to `none`. |
 | `enable_zh_tz` | `true` / `false` | Installs Chinese locale and Shanghai timezone; defaults differ by workflow. |
 | `enable_mesa` | `true` / `false`; default `true` | Adds Snapdragon GPU/Mesa support. |
+| `enable_panvk_kbase` | `true` / `false`; default `false` | Debian 13 ARM64 only: builds an O3 PanVK kbase + Zink runtime from the selected `lifengqaq/mesa` commit. Mutually exclusive with the KGSL Mesa option. Use the dedicated `Build Mali PanVK + Zink RootFS` workflow. |
+| `panvk_mesa_ref` | Git commit SHA | Selects the PanVK Mesa source commit; defaults to the commit that adds Mali-G720 MC7 admission support. |
 | `nosnap` | `true` / `false` | Ubuntu only: removes Snap and prevents APT from reinstalling it; defaults differ by workflow. |
 | `enable_systemd257` | `true` / `false`; default `false` | Tries the systemd 257 package family for old Android kernels; only `none` and standard `KDE` are supported. |
 | `enable_srf` | `true` / `false` | Installs Fcitx5; enabled by default in the Chinese workflow, disabled in English. |
@@ -52,6 +54,8 @@ Choose the target, desktop, display backend, and optional features on the GitHub
 | `wayland_package_repository` | Public `owner/repository`; default `Goldzxcbug/droidspaces-package` | Selects the source for prebuilt Anland package Releases. |
 
 For exact defaults, see `.github/workflows/build-rootfs-releases-en.yml` and `build-rootfs-releases.yml`. `enable_systemd257` is experimental and adds build time. Systems already at systemd 257 or older skip installation; details are in the [script guide](../../scripts/README_english.md).
+
+Mali RootFS images use the manual `Build Mali PanVK + Zink RootFS` workflow. It currently builds Debian 13 ARM64 Wayland images, uses the kbase CSF device at `/dev/mali0`, and installs the PanVK ICD together with its matching Zink/EGL/GLX/Gallium Mesa runtime. Do not enable `enable_mesa` at the same time; that option installs Snapdragon KGSL support.
 
 ## Generated Droidspaces recommendations
 
