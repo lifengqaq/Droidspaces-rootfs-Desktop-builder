@@ -550,8 +550,6 @@ jobs:
     needs: [setup, build]
     if: ${{ inputs.publish_release && !cancelled() && needs.setup.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - name: ${{ inputs.ui_language == 'zh' && '检出仓库' || 'Checkout repository' }}
         uses: actions/checkout@v5
