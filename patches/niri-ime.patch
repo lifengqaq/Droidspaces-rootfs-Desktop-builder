@@ -1,23 +1,38 @@
 --- a/producers/niri/anland_backend/anland_niri_bridge.c
 +++ b/producers/niri/anland_backend/anland_niri_bridge.c
-@@ -6,4 +6,9 @@
+@@ -6,4 +6,12 @@
  #include <string.h>
  #include <unistd.h>
 +#include <sys/mman.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <time.h>
 +#include <fcntl.h>
 +#include <stdio.h>
 +
 +#define ANLAND_IME_VAR 0x494d4501u
 
  struct anland_niri_bridge {
-@@ -11,4 +16,6 @@
+@@ -11,4 +19,11 @@
      uint64_t layer;
      anland_tablet tablet;
 +    uint32_t *ime;
 +    uint32_t ime_seen;
++    int tap_fd;
++    struct sockaddr_un tap_address;
++    int tap_id;
++    float tap_x, tap_y;
++    struct timespec tap_start;
  };
 
-@@ -43,5 +50,22 @@
+@@ -27,4 +42,6 @@
+         return NULL;
+     }
++    b->tap_fd = -1;
++    b->tap_id = -1;
+     b->backend = backend;
+     anland_layer_desc_t layer = {
+@@ -43,5 +60,26 @@
          .present = { .endpoint = endpoint }, .name = "niri"
      };
 -    return open_backend(anland_de_backend_create(&cfg));
@@ -32,6 +47,10 @@
 +                void *p = mmap(NULL, sizeof(uint32_t), PROT_READ, MAP_SHARED, fd, 0);
 +                if (p != MAP_FAILED) {
 +                    b->ime = p;
++                    b->tap_address.sun_family = AF_UNIX;
++                    snprintf(b->tap_address.sun_path, sizeof(b->tap_address.sun_path),
++                             "%s/anland-tap-%d", dir, getpid());
++                    b->tap_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
 +                    b->ime_seen = __atomic_load_n(b->ime, __ATOMIC_RELAXED);
 +                }
 +            }
@@ -41,9 +60,10 @@
 +    return b;
  }
  anland_niri_bridge *anland_niri_open_direct(const int *fds, const anland_niri_output *mode,
-@@ -64,4 +88,10 @@
+@@ -64,4 +102,11 @@
  {
      if (!b) return;
++    if (b->tap_fd >= 0) close(b->tap_fd);
 +    if (b->ime) {
 +        char name[256];
 +        snprintf(name, sizeof(name), "%s/anland-ime-%d", getenv("XDG_RUNTIME_DIR"), getpid());
@@ -52,7 +72,7 @@
 +    }
      anland_de_backend_destroy(b->backend);
      free(b);
-@@ -69,4 +99,13 @@
+@@ -69,4 +114,13 @@
  int anland_niri_pump(anland_niri_bridge *b, int timeout_ms)
  {
 +    /* A sequence and a two-bit command; no text or input events are shared. */
@@ -66,3 +86,44 @@
 +    }
      return b ? anland_de_backend_pump(b->backend, timeout_ms) : -1;
  }
+@@ -196,4 +250,34 @@
+     *count = n;
+     return 0;
++}
++/* Only a short tap can reopen a dismissed keyboard. The user session
++ * checks the current editor bounds after Wayland has processed the tap. */
++static void ime_tap(anland_niri_bridge *b, int id, int action, float x, float y)
++{
++    if (action == 0) {
++        if (b->tap_id != -1) {
++            b->tap_id = -1;
++            return;
++        }
++        b->tap_id = id;
++        b->tap_x = x;
++        b->tap_y = y;
++        clock_gettime(CLOCK_MONOTONIC, &b->tap_start);
++        return;
++    }
++    if (b->tap_id != id) return;
++    float dx = x - b->tap_x, dy = y - b->tap_y;
++    if (dx * dx + dy * dy > 24 * 24) b->tap_id = -1;
++    if (action != 1 || b->tap_id != id) return;
++    b->tap_id = -1;
++    struct timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    long ms = (now.tv_sec - b->tap_start.tv_sec) * 1000 +
++              (now.tv_nsec - b->tap_start.tv_nsec) / 1000000;
++    if (ms < 400 && b->tap_fd >= 0) {
++        const float point[] = {x, y};
++        sendto(b->tap_fd, point, sizeof(point), MSG_DONTWAIT,
++               (struct sockaddr *)&b->tap_address, sizeof(b->tap_address));
++    }
+ }
+ int anland_niri_poll_input(anland_niri_bridge *b, anland_niri_input *out)
+@@ -227,4 +311,5 @@
+             out->action = ev.key.action; out->code = ev.key.keycode; break;
+         case ANLAND_DEVICE_IN_TOUCH:
++            ime_tap(b, ev.touch.pointer_id, ev.touch.action, ev.touch.x, ev.touch.y);
+             out->action = ev.touch.action; out->x = ev.touch.x;
+             out->y = ev.touch.y; out->pointer_id = ev.touch.pointer_id; break;
