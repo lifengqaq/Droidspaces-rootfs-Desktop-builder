@@ -1,0 +1,10 @@
+#!/bin/sh
+if pkill -x -u "$(id -u)" fuzzel; then
+    exec anland-keyboard hide
+fi
+fuzzel --keyboard-focus=exclusive &
+launcher=$!
+sleep 0.25
+if kill -0 "$launcher" 2>/dev/null; then anland-keyboard show; fi
+wait "$launcher"
+anland-keyboard hide

@@ -1,0 +1,125 @@
+#!/usr/bin/python3
+"""Relay editable focus and short taps to the Anland system keyboard."""
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import sys
+import time
+
+runtime = Path(os.environ['XDG_RUNTIME_DIR'])
+ipc = os.environ['NIRI_SOCKET']
+pid = int(Path(ipc).name.split('.')[-2])
+command = runtime / f'anland-ime-{pid}'
+
+def send(action):
+    with command.open('r+b', buffering=0) as out:
+        out.write(struct.pack('=I', (time.monotonic_ns() & 0xfffffffc) | action))
+
+if sys.argv[1:] != ['watch']:
+    send({'show': 1, 'hide': 0, 'toggle': 2}[sys.argv[1] if len(sys.argv)>1 else 'toggle'])
+    sys.exit()
+
+import gi
+gi.require_version('Atspi', '2.0')
+from gi.repository import Atspi, GLib
+
+Atspi.init()
+pending = 0
+owner = None
+
+def deliver(action):
+    global pending
+    pending = 0
+    send(action)
+    return False
+
+def focus(event, data):
+    global pending, owner
+    try:
+        source = event.source
+        if event.type == 'window:deactivate':
+            if not owner or source.get_process_id() != owner[0]:
+                return
+            owner = None
+        elif event.detail1:
+            editable = source.get_state_set().contains(Atspi.StateType.EDITABLE)
+            role = source.get_role()
+            show = editable or role in (Atspi.Role.ENTRY, Atspi.Role.PASSWORD_TEXT, Atspi.Role.TERMINAL)
+            if not show and not owner:
+                return
+            owner = (source.get_process_id(), source) if show else None
+        elif owner and source == owner[1]:
+            owner = None
+        else:
+            return
+    except GLib.Error:
+        return
+    if pending:
+        GLib.source_remove(pending)
+    pending = GLib.timeout_add(110 if owner else 260, deliver, 1 if owner else 0)
+
+def query(name):
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(.3)
+        sock.connect(ipc)
+        sock.sendall((json.dumps(name)+'\n').encode())
+        with sock.makefile() as stream:
+            return json.loads(stream.readline())['Ok'][name]
+
+def retap(editor, x, y):
+    if pending or not owner or owner != editor:
+        return False
+    try:
+        win = query('FocusedWindow')
+        if not win or win.get('pid') != editor[0]:
+            return False
+        out = query('Outputs')['anland-0']['logical']
+        rect = editor[1].get_extents(Atspi.CoordType.WINDOW)
+        layout = win['layout']
+        pos = layout.get('tile_pos_in_workspace_view')
+        w, h = layout['window_size']
+        if win.get('is_fullscreen'):
+            left, top = 0, 0
+        elif pos is not None:
+            dx, dy = layout['window_offset_in_tile']
+            left, top = pos[0]+dx, pos[1]+dy
+        elif not win['is_floating'] and w >= out['width'] * .9:
+            # Full-width single tile with equal gaps, below the top bar.
+            left = (out['width'] - w) / 2
+            top = out['height'] - h - left
+        else:
+            return False
+        local_x, local_y = x/out['scale']-left, y/out['scale']-top
+        if rect.x <= local_x < rect.x+rect.width and rect.y <= local_y < rect.y+rect.height:
+            send(1)
+    except (GLib.Error, OSError, KeyError, ValueError, TypeError):
+        pass
+    return False
+
+def tap_ready(fd, condition):
+    packet = taps.recv(16)
+    if owner and not pending and len(packet) == 8:
+        GLib.timeout_add(140, retap, owner, *struct.unpack('=ff', packet))
+    return True
+
+def stop(fd, condition):
+    Atspi.event_quit()
+    return False
+
+listener = Atspi.EventListener.new(focus, None)
+listener.register('object:state-changed:focused')
+listener.register('window:deactivate')
+path = runtime / f'anland-tap-{pid}'
+taps = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+path.unlink(missing_ok=True)
+taps.bind(str(path))
+GLib.io_add_watch(taps.fileno(), GLib.IO_IN, tap_ready)
+parent_fd = os.pidfd_open(pid)
+GLib.io_add_watch(parent_fd, GLib.IO_IN, stop)
+try:
+    Atspi.event_main()
+finally:
+    path.unlink(missing_ok=True)
+    command.unlink(missing_ok=True)
