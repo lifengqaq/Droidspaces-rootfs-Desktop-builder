@@ -12,14 +12,6 @@
 -        android:label="Anland"
 +        android:label="Anland MTK"
          android:icon="@mipmap/ic_launcher"
---- a/app/src/main/java/com/anland/consumer/MainActivity.java
-+++ b/app/src/main/java/com/anland/consumer/MainActivity.java
-@@ -552,4 +552,4 @@
-         applyConnectionConfig();
-+        pushRefreshRate();
-         startNative(surface);
--        pushRefreshRate();
-         applyMicState();
 --- a/app/src/main/jni/native_consumer.c
 +++ b/app/src/main/jni/native_consumer.c
 @@ -358,4 +358,17 @@
@@ -41,3 +33,14 @@
 +            break;
 +        }
          if ((uint32_t)anb->format != s->pixel_format || stride <= 0) {
+@@ -1596,3 +1609,10 @@
+     s->activity_obj = activityTarget ? (*env)->NewGlobalRef(env, activityTarget) : NULL;
+
++    /* 5.24 normally pushes the rate after nativeStart returns. Seed the
++     * first SCREEN_INFO before the render thread can connect to the broker. */
++    jclass activity = (*env)->GetObjectClass(env, activityTarget);
++    jmethodID rate = (*env)->GetMethodID(env, activity, "displayRefreshHz", "()F");
++    jfloat hz = (*env)->CallFloatMethod(env, activityTarget, rate);
++    s->refresh_mhz = (uint32_t)(hz * 1000.0f + 0.5f);
++
+     s->running = true;

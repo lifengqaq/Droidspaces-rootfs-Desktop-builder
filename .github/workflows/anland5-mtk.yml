@@ -45,6 +45,13 @@ jobs:
           cp app/build/outputs/apk/plain/release/app-plain-release.apk "$GITHUB_WORKSPACE/Anland-5.24-MTK.apk"
           "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$GITHUB_WORKSPACE/Anland-5.24-MTK.apk"
           sha256sum "$GITHUB_WORKSPACE/Anland-5.24-MTK.apk"
+          unzip -j "$GITHUB_WORKSPACE/Anland-5.24-MTK.apk" lib/arm64-v8a/libanland_consumer.so -d "$GITHUB_WORKSPACE"
+          sha256sum "$GITHUB_WORKSPACE/libanland_consumer.so"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Anland-5.24-MTK-arm64-lib
+          path: libanland_consumer.so
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: Anland-5.24-MTK
