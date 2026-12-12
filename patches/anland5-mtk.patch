@@ -1,0 +1,43 @@
+--- a/app/build.gradle
++++ b/app/build.gradle
+@@ -47,3 +47,3 @@
+     defaultConfig {
+-        applicationId "com.anland.consumer"
++        applicationId "com.anland.consumer.mtk"
+         minSdk 30
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -17,3 +17,3 @@
+     <application
+-        android:label="Anland"
++        android:label="Anland MTK"
+         android:icon="@mipmap/ic_launcher"
+--- a/app/src/main/java/com/anland/consumer/MainActivity.java
++++ b/app/src/main/java/com/anland/consumer/MainActivity.java
+@@ -552,4 +552,4 @@
+         applyConnectionConfig();
++        pushRefreshRate();
+         startNative(surface);
+-        pushRefreshRate();
+         applyMicState();
+--- a/app/src/main/jni/native_consumer.c
++++ b/app/src/main/jni/native_consumer.c
+@@ -358,4 +358,17 @@
+
+-        int fd = anb->handle->data[0];   /* first fd backs the dma-buf */
+         int stride = anb->stride, width = anb->width, height = anb->height;
++        /* Restore the 5.23 MediaTek fix (SuperTurtleDev/anland#105).
++         * gralloc_extra precedes the pixel dma-buf on MediaTek. */
++        int fd = -1;
++        for (int k = 0; k < anb->handle->numFds; k++) {
++            int candidate = anb->handle->data[k];
++            if (lseek(candidate, 0, SEEK_END) >= (off_t)stride * 4 * height) {
++                fd = candidate;
++                break;
++            }
++        }
++        if (fd < 0) {
++            api.cancelBuffer(win, anb, -1);
++            break;
++        }
+         if ((uint32_t)anb->format != s->pixel_format || stride <= 0) {

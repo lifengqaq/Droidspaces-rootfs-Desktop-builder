@@ -1,0 +1,52 @@
+name: Anland 5.24 MTK (Android)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/anland524-mtk-buffer]
+    paths: ['.github/workflows/anland5-mtk.yml', 'patches/anland5-mtk.patch']
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: SuperTurtleDev/anland
+          ref: 715e8e08c246d0f1808a39c3d2d27e53d9ea8a30
+          path: anland
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools build-tools;34.0.0 ndk;29.0.13113456'
+      - name: Build standalone Android client
+        working-directory: anland/consumers/anland_v5/android_consumer
+        run: |
+          git -C ../../.. apply --directory=consumers/anland_v5/android_consumer "$GITHUB_WORKSPACE/patches/anland5-mtk.patch"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -alias test -keyalg RSA \
+            -storepass android -keypass android -validity 3650 -dname 'CN=Anland MTK test'
+          bash gradlew testPlainDebugUnitTest assemblePlainRelease \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/test.jks" \
+            -Pandroid.injected.signing.store.password=android \
+            -Pandroid.injected.signing.key.alias=test \
+            -Pandroid.injected.signing.key.password=android
+          cp app/build/outputs/apk/plain/release/app-plain-release.apk "$GITHUB_WORKSPACE/Anland-5.24-MTK.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify "$GITHUB_WORKSPACE/Anland-5.24-MTK.apk"
+          sha256sum "$GITHUB_WORKSPACE/Anland-5.24-MTK.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Anland-5.24-MTK
+          path: Anland-5.24-MTK.apk
+          if-no-files-found: error
