@@ -1,0 +1,15 @@
+--- a/usr/local/bin/google-chrome
++++ b/usr/local/bin/google-chrome
+@@ -113,5 +113,11 @@
+ if [[ $panvk == true ]]; then
+     if [[ ${DMD_VULKAN:-on} != off && ${ozone_platform:-${ozone_hint:-wayland}} != x11 ]] && ! supplied --use-angle && ! supplied --use-gl && ! supplied --disable-gpu; then
+-        defaults+=(--use-angle=vulkan)
++        if [[ ${DMD_CHROME_KBASE:-on} == on && -c /dev/mali0 && -r /usr/local/lib/droidspaces/chrome-kbase.so ]] && ! supplied --render-node-override && ! supplied --disable-gpu-compositing; then
++            export LD_PRELOAD="/usr/local/lib/droidspaces/chrome-kbase.so${LD_PRELOAD:+:$LD_PRELOAD}"
++            defaults+=(--use-angle=gl --render-node-override=/dev/mali0)
++            supplied --video-threads || defaults+=(--video-threads=6)
++        else
++            defaults+=(--use-angle=vulkan)
++        fi
+     fi
+ else
