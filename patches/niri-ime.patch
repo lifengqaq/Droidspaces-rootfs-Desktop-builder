@@ -1,0 +1,68 @@
+--- a/producers/niri/anland_backend/anland_niri_bridge.c
++++ b/producers/niri/anland_backend/anland_niri_bridge.c
+@@ -6,4 +6,9 @@
+ #include <string.h>
+ #include <unistd.h>
++#include <sys/mman.h>
++#include <fcntl.h>
++#include <stdio.h>
++
++#define ANLAND_IME_VAR 0x494d4501u
+
+ struct anland_niri_bridge {
+@@ -11,4 +16,6 @@
+     uint64_t layer;
+     anland_tablet tablet;
++    uint32_t *ime;
++    uint32_t ime_seen;
+ };
+
+@@ -43,5 +50,22 @@
+         .present = { .endpoint = endpoint }, .name = "niri"
+     };
+-    return open_backend(anland_de_backend_create(&cfg));
++    anland_niri_bridge *b = open_backend(anland_de_backend_create(&cfg));
++    const char *dir = getenv("XDG_RUNTIME_DIR");
++    if (b && dir) {
++        char name[256];
++        snprintf(name, sizeof(name), "%s/anland-ime-%d", dir, getpid());
++        int fd = open(name, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
++        if (fd >= 0) {
++            if (ftruncate(fd, sizeof(uint32_t)) == 0) {
++                void *p = mmap(NULL, sizeof(uint32_t), PROT_READ, MAP_SHARED, fd, 0);
++                if (p != MAP_FAILED) {
++                    b->ime = p;
++                    b->ime_seen = __atomic_load_n(b->ime, __ATOMIC_RELAXED);
++                }
++            }
++            close(fd);
++        }
++    }
++    return b;
+ }
+ anland_niri_bridge *anland_niri_open_direct(const int *fds, const anland_niri_output *mode,
+@@ -64,4 +88,10 @@
+ {
+     if (!b) return;
++    if (b->ime) {
++        char name[256];
++        snprintf(name, sizeof(name), "%s/anland-ime-%d", getenv("XDG_RUNTIME_DIR"), getpid());
++        unlink(name);
++        munmap(b->ime, sizeof(uint32_t));
++    }
+     anland_de_backend_destroy(b->backend);
+     free(b);
+@@ -69,4 +99,13 @@
+ int anland_niri_pump(anland_niri_bridge *b, int timeout_ms)
+ {
++    /* A sequence and a two-bit command; no text or input events are shared. */
++    if (b && b->ime) {
++        uint32_t next = __atomic_load_n(b->ime, __ATOMIC_RELAXED);
++        if (next != b->ime_seen) {
++            b->ime_seen = next;
++            if (anland_niri_connected(b))
++                anland_niri_set_consumer_var(b, ANLAND_IME_VAR, next & 3);
++        }
++    }
+     return b ? anland_de_backend_pump(b->backend, timeout_ms) : -1;
+ }

@@ -1,0 +1,92 @@
+--- a/app/src/main/jni/native_consumer.c
++++ b/app/src/main/jni/native_consumer.c
+@@ -1,4 +1,5 @@
+ #define _GNU_SOURCE
+ #include <android/log.h>
++#include <android/looper.h>
+ #include <android/data_space.h>
+ #include <android/native_window.h>
+@@ -59,4 +60,5 @@
+  * per-instance -> consumer_state.clipboard_obj. */
+ static JavaVM *g_jvm = NULL;
++#define ANLAND_IME_VAR 0x494d4501u
+
+ /* ANativeWindow hidden-API function pointers: loaded once, read-only afterwards, so
+@@ -68,4 +70,6 @@
+ static void on_exit_fallback(void *userdata);
+ struct consumer_state {
++    int ime_pipe[2];
++    ALooper *ime_loop;
+     pthread_mutex_t lock;
+     /* Serialises the producer input stream; tablet frames hold it across their
+@@ -511,5 +515,9 @@
+              * forces pointer capture on for Wayland pointer lock (games); 0 releases.
+              * Forwarded to MainActivity, which marshals to the UI thread. */
+-            if (setVarMethod && s->activity_obj)
++            if (ev.set_consumer_var.var == ANLAND_IME_VAR) {
++                uint8_t action = ev.set_consumer_var.value;
++                if (s->ime_loop && action <= 2)
++                    (void)write(s->ime_pipe[1], &action, 1);
++            } else if (setVarMethod && s->activity_obj)
+                 (*env)->CallVoidMethod(env, s->activity_obj, setVarMethod,
+                                        (jint)ev.set_consumer_var.var, (jint)ev.set_consumer_var.value);
+@@ -1324,4 +1332,32 @@
+ #define STATE(h) ((struct consumer_state *)(uintptr_t)(h))
+
++/* The event thread never manipulates views. Use the activity's own SystemIME
++ * on its main looper, including its focus and inset handling. */
++static int ime_request(int fd, int events, void *data)
++{
++    struct consumer_state *s = data;
++    JNIEnv *env = NULL;
++    uint8_t action;
++    if (read(fd, &action, 1) != 1 || !s->running || !s->activity_obj ||
++        (*g_jvm)->GetEnv(g_jvm, (void **)&env, JNI_VERSION_1_6) != JNI_OK)
++        return 1;
++    if ((*env)->PushLocalFrame(env, 8) != JNI_OK) return 1;
++    jobject activity = s->activity_obj;
++    jclass cls = (*env)->GetObjectClass(env, activity);
++    jmethodID focused = (*env)->GetMethodID(env, cls, "hasWindowFocus", "()Z");
++    if ((*env)->CallBooleanMethod(env, activity, focused)) {
++        jfieldID field = (*env)->GetFieldID(env, cls, "systemIme", "Lcom/anland/consumer/SystemIME;");
++        jobject ime = (*env)->GetObjectField(env, activity, field);
++        jclass type = (*env)->GetObjectClass(env, ime);
++        jmethodID visible = (*env)->GetMethodID(env, type, "isImeVisible", "()Z");
++        if (action == 2 || action != (*env)->CallBooleanMethod(env, ime, visible)) {
++            jmethodID toggle = (*env)->GetMethodID(env, type, "toggleSystemKeyboard", "()V");
++            (*env)->CallVoidMethod(env, ime, toggle);
++        }
++    }
++    (*env)->PopLocalFrame(env, NULL);
++    return 1;
++}
++
+ JNIEXPORT jlong JNICALL
+ Java_com_anland_consumer_Native_nativeCreate(JNIEnv *env, jclass clazz)
+@@ -1331,4 +1367,15 @@
+     if (!s)
+         return 0;
++    ALooper *loop = ALooper_forThread();
++    if (loop && pipe2(s->ime_pipe, O_CLOEXEC | O_NONBLOCK) == 0) {
++        if (ALooper_addFd(loop, s->ime_pipe[0], ALOOPER_POLL_CALLBACK,
++                          ALOOPER_EVENT_INPUT, ime_request, s) == 1) {
++            ALooper_acquire(loop);
++            s->ime_loop = loop;
++        } else {
++            close(s->ime_pipe[0]);
++            close(s->ime_pipe[1]);
++        }
++    }
+     pthread_mutex_init(&s->lock, NULL);
+     pthread_mutex_init(&s->input_lock, NULL);
+@@ -1381,4 +1428,10 @@
+     pthread_mutex_unlock(&s->lock);
+
++    if (s->ime_loop) {
++        ALooper_removeFd(s->ime_loop, s->ime_pipe[0]);
++        ALooper_release(s->ime_loop);
++        close(s->ime_pipe[0]);
++        close(s->ime_pipe[1]);
++    }
+     audio_destroy(s->audio);
+     s->audio = NULL;

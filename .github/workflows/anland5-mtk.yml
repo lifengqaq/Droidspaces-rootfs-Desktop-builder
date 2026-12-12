@@ -1,15 +1,41 @@
-name: Anland 5.24 MTK (Android)
+name: Anland 5.24 MTK and Niri keyboard bridge
 
 on:
   workflow_dispatch:
   push:
     branches: [fix/anland524-mtk-buffer]
-    paths: ['.github/workflows/anland5-mtk.yml', 'patches/anland5-mtk.patch']
+    paths: ['.github/workflows/anland5-mtk.yml', 'patches/anland5-*.patch', 'patches/niri-ime.patch']
 
 permissions:
   contents: read
 
 jobs:
+  bridge:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: SuperTurtleDev/anland
+          ref: 457a396b8ecb615e82978eb2081cb77a71b6037d
+          path: niri
+          persist-credentials: false
+      - name: Build Niri bridge
+        run: |
+          git -C niri apply "$GITHUB_WORKSPACE/patches/niri-ime.patch"
+          sudo apt-get update -qq
+          sudo apt-get install -y libpipewire-0.3-dev ninja-build
+          cmake -S niri/producers/niri/anland_backend -B bridge -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$ORIGIN'
+          cmake --build bridge --target anland_niri_bridge
+          sha256sum bridge/libanland_niri_bridge.so
+      - uses: actions/upload-artifact@v7
+        with:
+          name: niri-ime-arm64
+          path: bridge/libanland_niri_bridge.so
+          if-no-files-found: error
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -35,6 +61,7 @@ jobs:
         working-directory: anland/consumers/anland_v5/android_consumer
         run: |
           git -C ../../.. apply --directory=consumers/anland_v5/android_consumer "$GITHUB_WORKSPACE/patches/anland5-mtk.patch"
+          git -C ../../.. apply --directory=consumers/anland_v5/android_consumer "$GITHUB_WORKSPACE/patches/anland5-ime.patch"
           keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -alias test -keyalg RSA \
             -storepass android -keypass android -validity 3650 -dname 'CN=Anland MTK test'
           bash gradlew testPlainDebugUnitTest assemblePlainRelease \
