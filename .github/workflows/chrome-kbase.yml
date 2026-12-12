@@ -1,0 +1,26 @@
+name: Chrome Wayland kbase adapter (arm64)
+on:
+  workflow_dispatch:
+  push:
+    branches: [perf/chrome-kbase-wayland]
+    paths: ['.github/workflows/chrome-kbase.yml', 'scripts/chrome-kbase/*.c']
+permissions:
+  contents: read
+jobs:
+  adapter:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libdrm-dev
+          cc -O2 -fPIC -shared -Wall -Wextra -Werror $(pkg-config --cflags libdrm) \
+            -Wl,-z,defs,-z,relro,-z,now -o chrome-kbase.so scripts/chrome-kbase/version.c -ldl
+          sha256sum chrome-kbase.so
+      - uses: actions/upload-artifact@v7
+        with:
+          name: chrome-kbase-arm64
+          path: chrome-kbase.so
+          if-no-files-found: error
